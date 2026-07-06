@@ -10,6 +10,7 @@ import { createRequire } from 'module';
 const require = createRequire(import.meta.url);
 const { Jimp } = require('jimp');
 const potrace = require('potrace');
+// runpod.serverless.start()
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
