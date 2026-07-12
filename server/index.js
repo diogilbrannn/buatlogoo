@@ -104,6 +104,45 @@ function convertUiToApi(uiWorkflow) {
   return apiWorkflow;
 }
 
+function extractServerlessImage(jobOutput) {
+  if (!jobOutput) return '';
+
+  // Format umum worker-comfyui
+  if (Array.isArray(jobOutput.images) && jobOutput.images.length > 0) {
+    const first = jobOutput.images[0];
+
+    if (typeof first === 'string') {
+      return first;
+    }
+
+    return (
+      first.image ||
+      first.data ||
+      first.base64 ||
+      first.url ||
+      ''
+    );
+  }
+
+  // Beberapa worker membungkus output dalam message
+  if (
+    jobOutput.message &&
+    Array.isArray(jobOutput.message.images) &&
+    jobOutput.message.images.length > 0
+  ) {
+    const first = jobOutput.message.images[0];
+    return typeof first === 'string'
+      ? first
+      : first.image || first.data || first.base64 || first.url || '';
+  }
+
+  if (typeof jobOutput.image === 'string') {
+    return jobOutput.image;
+  }
+
+  return '';
+}
+
 console.log("================================");
 console.log("ENV TEST");
 console.log("RUNPOD_POD_URL =", process.env.RUNPOD_POD_URL);
@@ -356,15 +395,7 @@ app.post('/api/generate', async (req, res) => {
         throw new Error("Timeout waiting for serverless GPU generation to complete.");
       }
 
-      let base64OrUrl = "";
-      if (jobOutput.images && Array.isArray(jobOutput.images) && jobOutput.images.length > 0) {
-        const imgObj = jobOutput.images[0];
-        base64OrUrl = typeof imgObj === 'string' ? imgObj : (imgObj.image || imgObj.url || "");
-      } else if (jobOutput.message && jobOutput.message.images) {
-        base64OrUrl = jobOutput.message.images[0];
-      } else if (Array.isArray(jobOutput) && jobOutput.length > 0) {
-        base64OrUrl = jobOutput[0];
-      }
+      const base64OrUrl = extractServerlessImage(jobOutput);
 
       if (!base64OrUrl) {
         console.error('[Generate Error] Unknown serverless output format:', jobOutput);
