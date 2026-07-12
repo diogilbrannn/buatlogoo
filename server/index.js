@@ -257,7 +257,8 @@ app.post('/api/generate', async (req, res) => {
     // - Dynamically query ComfyUI /object_info to resolve correct Checkpoint name and LoRA path on this specific pod
     const currentWfLora = loraLoaderId && workflow[loraLoaderId] && workflow[loraLoaderId].inputs && workflow[loraLoaderId].inputs.lora_name;
     let activeLoraName = currentWfLora || "logominimalisku.safetensors";
-    let activeCheckpointName = "v1-5-pruned-emaonly.safetensors";
+    const currentWfCheckpoint = ckptLoaderId && workflow[ckptLoaderId]?.inputs?.ckpt_name;
+    let activeCheckpointName = currentWfCheckpoint || "dreamshaper_8.safetensors";
 
     if (!isServerlessGpu) {
       try {
@@ -279,7 +280,6 @@ app.post('/api/generate', async (req, res) => {
         const ckptLoaderNode = objectInfoResponse.data.CheckpointLoaderSimple || objectInfoResponse.data.CheckpointLoader;
         if (ckptLoaderNode && ckptLoaderNode.input && ckptLoaderNode.input.required && ckptLoaderNode.input.required.ckpt_name) {
           const availableCheckpoints = ckptLoaderNode.input.required.ckpt_name[0];
-          const currentWfCheckpoint = ckptLoaderId && workflow[ckptLoaderId] && workflow[ckptLoaderId].inputs && workflow[ckptLoaderId].inputs.ckpt_name;
           if (currentWfCheckpoint) {
             const targetCkpt = currentWfCheckpoint.split('/').pop();
             const match = availableCheckpoints.find(name => name.endsWith(targetCkpt));
