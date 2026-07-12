@@ -254,9 +254,8 @@ app.post('/api/generate', async (req, res) => {
     const saveImageIds = getNodesByType('SaveImage');
     const saveImageId = saveImageIds.length > 0 ? saveImageIds[0] : "8";
 
-    // - Dynamically query ComfyUI /object_info to resolve correct Checkpoint name and LoRA path on this specific pod
     const currentWfLora = loraLoaderId && workflow[loraLoaderId] && workflow[loraLoaderId].inputs && workflow[loraLoaderId].inputs.lora_name;
-    let activeLoraName = currentWfLora || "logominimalisku.safetensors";
+    let activeLoraName = currentWfLora || "diominimalis.safetensors";
     const currentWfCheckpoint = ckptLoaderId && workflow[ckptLoaderId]?.inputs?.ckpt_name;
     let activeCheckpointName = currentWfCheckpoint || "dreamshaper_8.safetensors";
 
