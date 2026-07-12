@@ -66,9 +66,9 @@ def handler(job):
     
     try:
         if method == "GET":
-            res = requests.get(f"http://localhost:3001{path}", params=body, timeout=120)
+            res = requests.get(f"http://localhost:3001{path}", params=body, timeout=300)
         else:
-            res = requests.post(f"http://localhost:3001{path}", json=body, timeout=120)
+            res = requests.post(f"http://localhost:3001{path}", json=body, timeout=300)
             
         is_json = res.headers.get("content-type", "").startswith("application/json")
         return {

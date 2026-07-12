@@ -325,7 +325,7 @@ app.post('/api/generate', async (req, res) => {
       console.log(`[Generate] Serverless Job Queued. Job ID: ${jobId}. Status: ${status}`);
 
       let pollAttempt = 0;
-      const maxPolls = 60;
+      const maxPolls = 150; // 300 seconds maximum polling time
       let jobOutput = null;
 
       while (pollAttempt < maxPolls) {
@@ -402,7 +402,7 @@ app.post('/api/generate', async (req, res) => {
 
       // 7. Poll GET {RUNPOD_POD_URL}/history/{prompt_id} until generation is complete
       const historyUrl = `${podUrl}/history/${prompt_id}`;
-      const maxPollAttempts = 60; // 60s maximum polling time
+      const maxPollAttempts = 300; // 300s maximum polling time
       let attempt = 0;
       let historyData = null;
 
