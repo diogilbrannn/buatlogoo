@@ -398,8 +398,14 @@ app.post('/api/generate', async (req, res) => {
       const base64OrUrl = extractServerlessImage(jobOutput);
 
       if (!base64OrUrl) {
-        console.error('[Generate Error] Unknown serverless output format:', jobOutput);
-        throw new Error("Could not find generated image in RunPod serverless output.");
+        console.error(
+          '[Generate Error] Unknown serverless output format:',
+          JSON.stringify(jobOutput, null, 2)
+        );
+
+        throw new Error(
+          'RunPod selesai, tetapi gambar tidak ditemukan dalam output worker.'
+        );
       }
 
       if (base64OrUrl.startsWith('http')) {
