@@ -310,7 +310,7 @@ app.post('/api/generate', async (req, res) => {
       console.log(`[Generate] Initiating serverless GPU generation on RunPod endpoint: ${endpointId}...`);
       const runRes = await axios.post(`https://api.runpod.ai/v2/${endpointId}/run`, {
         input: {
-          workflow: workflow
+          prompt: workflow
         }
       }, {
         headers: {
