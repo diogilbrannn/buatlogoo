@@ -145,15 +145,19 @@ app.post('/api/generate', async (req, res) => {
   console.log(`Size:   ${finalWidth}x${finalHeight}`);
   console.log(`========================================`);
 
-  // Verify RUNPOD_POD_URL config
+  // Verify GPU backend configuration
   let podUrl = process.env.RUNPOD_POD_URL ? process.env.RUNPOD_POD_URL.trim() : '';
-  if (!podUrl) {
-    console.error('[Generate Error] RUNPOD_POD_URL is missing in environment variables (.env).');
-    return res.status(500).json({ error: 'RUNPOD_POD_URL environment variable is missing.' });
+  const apiKey = process.env.RUNPOD_API_KEY ? process.env.RUNPOD_API_KEY.trim() : '';
+  const endpointId = process.env.RUNPOD_ENDPOINT_ID ? process.env.RUNPOD_ENDPOINT_ID.trim() : '';
+  const isServerlessGpu = !!(apiKey && endpointId);
+
+  if (!podUrl && !isServerlessGpu) {
+    console.error('[Generate Error] No GPU backend configured in environment variables.');
+    return res.status(500).json({ error: 'Konfigurasi GPU (RUNPOD_POD_URL atau RUNPOD_API_KEY + RUNPOD_ENDPOINT_ID) belum diset.' });
   }
 
   // Normalize URL by removing trailing slash
-  if (podUrl.endsWith('/')) {
+  if (podUrl && podUrl.endsWith('/')) {
     podUrl = podUrl.slice(0, -1);
   }
 
@@ -216,43 +220,45 @@ app.post('/api/generate', async (req, res) => {
     let activeLoraName = currentWfLora || "logominimalisku.safetensors";
     let activeCheckpointName = "v1-5-pruned-emaonly.safetensors";
 
-    try {
-      const objectInfoResponse = await axios.get(`${podUrl}/object_info`, { timeout: 3000 });
-      
-      // Resolve LoRA path
-      const loraLoaderNode = objectInfoResponse.data.LoraLoader || objectInfoResponse.data.LoraLoaderSimple;
-      if (loraLoaderNode && loraLoaderNode.input && loraLoaderNode.input.required && loraLoaderNode.input.required.lora_name) {
-        const availableLoras = loraLoaderNode.input.required.lora_name[0];
-        const targetFilename = activeLoraName.split('/').pop();
-        const match = availableLoras.find(name => name.endsWith(targetFilename));
-        if (match) {
-          activeLoraName = match;
-          console.log(`[Generate] Dynamically resolved LoRA name: '${activeLoraName}'`);
-        }
-      }
-
-      // Resolve Checkpoint name
-      const ckptLoaderNode = objectInfoResponse.data.CheckpointLoaderSimple || objectInfoResponse.data.CheckpointLoader;
-      if (ckptLoaderNode && ckptLoaderNode.input && ckptLoaderNode.input.required && ckptLoaderNode.input.required.ckpt_name) {
-        const availableCheckpoints = ckptLoaderNode.input.required.ckpt_name[0];
-        const currentWfCheckpoint = ckptLoaderId && workflow[ckptLoaderId] && workflow[ckptLoaderId].inputs && workflow[ckptLoaderId].inputs.ckpt_name;
-        if (currentWfCheckpoint) {
-          const targetCkpt = currentWfCheckpoint.split('/').pop();
-          const match = availableCheckpoints.find(name => name.endsWith(targetCkpt));
+    if (!isServerlessGpu) {
+      try {
+        const objectInfoResponse = await axios.get(`${podUrl}/object_info`, { timeout: 3000 });
+        
+        // Resolve LoRA path
+        const loraLoaderNode = objectInfoResponse.data.LoraLoader || objectInfoResponse.data.LoraLoaderSimple;
+        if (loraLoaderNode && loraLoaderNode.input && loraLoaderNode.input.required && loraLoaderNode.input.required.lora_name) {
+          const availableLoras = loraLoaderNode.input.required.lora_name[0];
+          const targetFilename = activeLoraName.split('/').pop();
+          const match = availableLoras.find(name => name.endsWith(targetFilename));
           if (match) {
-            activeCheckpointName = match;
-          } else if (availableCheckpoints.includes(currentWfCheckpoint)) {
-            activeCheckpointName = currentWfCheckpoint;
+            activeLoraName = match;
+            console.log(`[Generate] Dynamically resolved LoRA name: '${activeLoraName}'`);
+          }
+        }
+
+        // Resolve Checkpoint name
+        const ckptLoaderNode = objectInfoResponse.data.CheckpointLoaderSimple || objectInfoResponse.data.CheckpointLoader;
+        if (ckptLoaderNode && ckptLoaderNode.input && ckptLoaderNode.input.required && ckptLoaderNode.input.required.ckpt_name) {
+          const availableCheckpoints = ckptLoaderNode.input.required.ckpt_name[0];
+          const currentWfCheckpoint = ckptLoaderId && workflow[ckptLoaderId] && workflow[ckptLoaderId].inputs && workflow[ckptLoaderId].inputs.ckpt_name;
+          if (currentWfCheckpoint) {
+            const targetCkpt = currentWfCheckpoint.split('/').pop();
+            const match = availableCheckpoints.find(name => name.endsWith(targetCkpt));
+            if (match) {
+              activeCheckpointName = match;
+            } else if (availableCheckpoints.includes(currentWfCheckpoint)) {
+              activeCheckpointName = currentWfCheckpoint;
+            } else if (availableCheckpoints.length > 0) {
+              activeCheckpointName = availableCheckpoints[0];
+            }
           } else if (availableCheckpoints.length > 0) {
             activeCheckpointName = availableCheckpoints[0];
           }
-        } else if (availableCheckpoints.length > 0) {
-          activeCheckpointName = availableCheckpoints[0];
+          console.log(`[Generate] Dynamically resolved Checkpoint name: '${activeCheckpointName}'`);
         }
-        console.log(`[Generate] Dynamically resolved Checkpoint name: '${activeCheckpointName}'`);
+      } catch (infoErr) {
+        console.warn(`[Generate Warning] Failed to query object_info for dynamic resolver: ${infoErr.message}`);
       }
-    } catch (infoErr) {
-      console.warn(`[Generate Warning] Failed to query object_info for dynamic resolver: ${infoErr.message}`);
     }
 
     // Apply Overrides:
@@ -298,93 +304,173 @@ app.post('/api/generate', async (req, res) => {
       console.log(`[Generate] Randomized KSampler Node "${samplerId}" seed: ${randomSeed}`);
     }
 
-    // 5. Send workflow to POST {RUNPOD_POD_URL}/prompt
-    const promptUrl = `${podUrl}/prompt`;
-    console.log(`[Generate] Sending workflow to ComfyUI endpoint: ${promptUrl}`);
+    let imageBuffer;
 
-    const promptResponse = await axios.post(promptUrl, {
-      prompt: workflow
-    }, {
-      headers: { 'Content-Type': 'application/json' },
-      timeout: 10000 // 10s queue request timeout
-    });
+    if (isServerlessGpu) {
+      console.log(`[Generate] Initiating serverless GPU generation on RunPod endpoint: ${endpointId}...`);
+      const runRes = await axios.post(`https://api.runpod.ai/v2/${endpointId}/run`, {
+        input: {
+          workflow: workflow
+        }
+      }, {
+        headers: {
+          'Authorization': `Bearer ${apiKey}`,
+          'Content-Type': 'application/json'
+        },
+        timeout: 20000
+      });
 
-    // 6. Receive prompt_id
-    const { prompt_id } = promptResponse.data;
-    if (!prompt_id) {
-      console.error('[Generate Error] ComfyUI queue response:', promptResponse.data);
-      throw new Error('ComfyUI server did not return a prompt_id in response.');
-    }
-    console.log(`[Generate] Workflow queued successfully. Prompt ID: ${prompt_id}`);
+      const jobId = runRes.data.id;
+      let status = runRes.data.status;
+      console.log(`[Generate] Serverless Job Queued. Job ID: ${jobId}. Status: ${status}`);
 
-    // 7. Poll GET {RUNPOD_POD_URL}/history/{prompt_id} until generation is complete
-    const historyUrl = `${podUrl}/history/${prompt_id}`;
-    const maxPollAttempts = 60; // 60s maximum polling time
-    let attempt = 0;
-    let historyData = null;
+      let pollAttempt = 0;
+      const maxPolls = 60;
+      let jobOutput = null;
 
-    console.log(`[Generate] Starting status polling for task ${prompt_id}...`);
+      while (pollAttempt < maxPolls) {
+        if (status === 'COMPLETED') {
+          jobOutput = runRes.data.output;
+          break;
+        } else if (status === 'FAILED' || status === 'CANCELLED') {
+          throw new Error(`RunPod serverless job failed with status: ${status}`);
+        }
 
-    while (attempt < maxPollAttempts) {
-      attempt++;
+        await new Promise(r => setTimeout(r, 2000));
+        pollAttempt++;
 
-      try {
-        const historyResponse = await axios.get(historyUrl, { timeout: 4000 });
+        const checkRes = await axios.get(`https://api.runpod.ai/v2/${endpointId}/status/${jobId}`, {
+          headers: { 'Authorization': `Bearer ${apiKey}` },
+          timeout: 5000
+        });
+        status = checkRes.data.status;
+        console.log(`[Generate] Polling job ${jobId} status: ${status} (attempt ${pollAttempt}/${maxPolls})`);
 
-        // ComfyUI returns history keyed by the prompt_id when the run finishes.
-        if (historyResponse.data && historyResponse.data[prompt_id]) {
-          historyData = historyResponse.data[prompt_id];
-          console.log(`[Generate] Task execution finished after ${attempt} seconds!`);
+        if (status === 'COMPLETED') {
+          jobOutput = checkRes.data.output;
           break;
         }
-      } catch (pollErr) {
-        console.warn(`[Generate Warning] Polling failed on attempt ${attempt}: ${pollErr.message}`);
       }
 
-      // Delay 1 second before next poll attempt
-      await new Promise(resolve => setTimeout(resolve, 1000));
-    }
-
-    if (!historyData) {
-      throw new Error(`Execution timed out. ComfyUI did not complete the prompt within ${maxPollAttempts} seconds.`);
-    }
-
-    // 8. Read the generated image information from the dynamically detected Save Image node
-    if (historyData.status && historyData.status.status_str === "error") {
-      const errorMsgObj = historyData.status.messages && historyData.status.messages.find(msg => msg[0] === "execution_error");
-      if (errorMsgObj && errorMsgObj[1]) {
-        const details = errorMsgObj[1];
-        console.error('[Generate Error] ComfyUI execution error:', details);
-        throw new Error(`ComfyUI Node "${details.node_id}" (${details.node_type}) failed: ${details.exception_message.trim()}`);
+      if (!jobOutput) {
+        throw new Error("Timeout waiting for serverless GPU generation to complete.");
       }
+
+      let base64OrUrl = "";
+      if (jobOutput.images && Array.isArray(jobOutput.images) && jobOutput.images.length > 0) {
+        const imgObj = jobOutput.images[0];
+        base64OrUrl = typeof imgObj === 'string' ? imgObj : (imgObj.image || imgObj.url || "");
+      } else if (jobOutput.message && jobOutput.message.images) {
+        base64OrUrl = jobOutput.message.images[0];
+      } else if (Array.isArray(jobOutput) && jobOutput.length > 0) {
+        base64OrUrl = jobOutput[0];
+      }
+
+      if (!base64OrUrl) {
+        console.error('[Generate Error] Unknown serverless output format:', jobOutput);
+        throw new Error("Could not find generated image in RunPod serverless output.");
+      }
+
+      if (base64OrUrl.startsWith('http')) {
+        console.log(`[Generate] Downloading image from serverless URL: ${base64OrUrl}`);
+        const downloadRes = await axios.get(base64OrUrl, { responseType: 'arraybuffer' });
+        imageBuffer = Buffer.from(downloadRes.data);
+      } else {
+        console.log(`[Generate] Decoding base64 image from serverless output...`);
+        const cleanBase64 = base64OrUrl.replace(/^data:image\/\w+;base64,/, "");
+        imageBuffer = Buffer.from(cleanBase64, 'base64');
+      }
+    } else {
+      // 5. Send workflow to POST {RUNPOD_POD_URL}/prompt
+      const promptUrl = `${podUrl}/prompt`;
+      console.log(`[Generate] Sending workflow to ComfyUI endpoint: ${promptUrl}`);
+
+      const promptResponse = await axios.post(promptUrl, {
+        prompt: workflow
+      }, {
+        headers: { 'Content-Type': 'application/json' },
+        timeout: 10000 // 10s queue request timeout
+      });
+
+      // 6. Receive prompt_id
+      const { prompt_id } = promptResponse.data;
+      if (!prompt_id) {
+        console.error('[Generate Error] ComfyUI queue response:', promptResponse.data);
+        throw new Error('ComfyUI server did not return a prompt_id in response.');
+      }
+      console.log(`[Generate] Workflow queued successfully. Prompt ID: ${prompt_id}`);
+
+      // 7. Poll GET {RUNPOD_POD_URL}/history/{prompt_id} until generation is complete
+      const historyUrl = `${podUrl}/history/${prompt_id}`;
+      const maxPollAttempts = 60; // 60s maximum polling time
+      let attempt = 0;
+      let historyData = null;
+
+      console.log(`[Generate] Starting status polling for task ${prompt_id}...`);
+
+      while (attempt < maxPollAttempts) {
+        attempt++;
+
+        try {
+          const historyResponse = await axios.get(historyUrl, { timeout: 4000 });
+
+          // ComfyUI returns history keyed by the prompt_id when the run finishes.
+          if (historyResponse.data && historyResponse.data[prompt_id]) {
+            historyData = historyResponse.data[prompt_id];
+            console.log(`[Generate] Task execution finished after ${attempt} seconds!`);
+            break;
+          }
+        } catch (pollErr) {
+          console.warn(`[Generate Warning] Polling failed on attempt ${attempt}: ${pollErr.message}`);
+        }
+
+        // Delay 1 second before next poll attempt
+        await new Promise(resolve => setTimeout(resolve, 1000));
+      }
+
+      if (!historyData) {
+        throw new Error(`Execution timed out. ComfyUI did not complete the prompt within ${maxPollAttempts} seconds.`);
+      }
+
+      // 8. Read the generated image information from the dynamically detected Save Image node
+      if (historyData.status && historyData.status.status_str === "error") {
+        const errorMsgObj = historyData.status.messages && historyData.status.messages.find(msg => msg[0] === "execution_error");
+        if (errorMsgObj && errorMsgObj[1]) {
+          const details = errorMsgObj[1];
+          console.error('[Generate Error] ComfyUI execution error:', details);
+          throw new Error(`ComfyUI Node "${details.node_id}" (${details.node_type}) failed: ${details.exception_message.trim()}`);
+        }
+      }
+
+      const outputs = historyData.outputs;
+      if (!outputs || !outputs[saveImageId] || !outputs[saveImageId].images || outputs[saveImageId].images.length === 0) {
+        console.error('[Generate Error] History output structure:', outputs);
+        throw new Error(`ComfyUI outputs do not contain image metadata under SaveImage node "${saveImageId}".`);
+      }
+
+      const { filename, subfolder, type } = outputs[saveImageId].images[0];
+      console.log(`[Generate] Target image metadata: filename="${filename}", subfolder="${subfolder}", type="${type}"`);
+
+      // 9. Download the generated image using GET {RUNPOD_POD_URL}/view
+      const viewUrl = `${podUrl}/view`;
+      console.log(`[Generate] Downloading binary from ComfyUI view API: ${viewUrl}`);
+
+      const viewResponse = await axios.get(viewUrl, {
+        params: {
+          filename,
+          subfolder,
+          type
+        },
+        responseType: 'arraybuffer',
+        timeout: 15000 // 15s image download timeout
+      });
+
+      imageBuffer = Buffer.from(viewResponse.data);
     }
-
-    const outputs = historyData.outputs;
-    if (!outputs || !outputs[saveImageId] || !outputs[saveImageId].images || outputs[saveImageId].images.length === 0) {
-      console.error('[Generate Error] History output structure:', outputs);
-      throw new Error(`ComfyUI outputs do not contain image metadata under SaveImage node "${saveImageId}".`);
-    }
-
-    const { filename, subfolder, type } = outputs[saveImageId].images[0];
-    console.log(`[Generate] Target image metadata: filename="${filename}", subfolder="${subfolder}", type="${type}"`);
-
-    // 9. Download the generated image using GET {RUNPOD_POD_URL}/view
-    const viewUrl = `${podUrl}/view`;
-    console.log(`[Generate] Downloading binary from ComfyUI view API: ${viewUrl}`);
-
-    const viewResponse = await axios.get(viewUrl, {
-      params: {
-        filename,
-        subfolder,
-        type
-      },
-      responseType: 'arraybuffer',
-      timeout: 15000 // 15s image download timeout
-    });
 
     // 10. Process image buffer to make background transparent using Jimp
     console.log(`[Generate] Processing image to remove white background...`);
-    const image = await Jimp.read(Buffer.from(viewResponse.data));
+    const image = await Jimp.read(imageBuffer);
     
     const width = image.bitmap.width;
     const height = image.bitmap.height;
